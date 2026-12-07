@@ -46,148 +46,35 @@ filecenter serve -c config.yaml
 - WebDAV: `http://IP:端口/dav/`，Basic 认证（用户名任意，密码 = 口令）
 - 健康检查: `GET /healthz`（免认证）
 
-## 客户端命令详解
+## 客户端命令速查
 
-所有客户端命令（`ping/push/pull/ls/cat/mkdir/rm/mv/stat/mount`）共享同一套连接参数与契约。
-`filecenter help` 随时查看速查表。
-
-### 连接参数
-
-三种方式任选，优先级：**命令行参数 > 显式 `-s` 站点 > 环境变量 > `default_site` > 唯一站点自动选中**。
+> **完整参数表、行为细节与多 shell 示例见 [docs/CLI使用说明.md](docs/CLI使用说明.md)**——
+> 每个命令的 `-r/-f/-q/-p/-o/-l` 含义、增量/覆盖/续传规则、组合配方都在里面。
 
 ```
---server http://192.168.1.10:6266   中心地址（或 FILECENTER_SERVER）
---user   <用户名>                   普通账号（或 FILECENTER_USER）；留空 = 口令即管理员 token
---token  <口令/密码>                （或 FILECENTER_TOKEN）
--s       <站点名>                   使用 client.yaml 中登记的站点
+filecenter ping                        # 测连通与认证（脚本先跑这个）
+filecenter ls [-l] /dir                # 列目录
+filecenter stat /path                  # 元信息 JSON
+filecenter cat /file                   # 读到 stdout
+filecenter push [-r] [-f] [-q] <本地|-> /远端    # 上传（- 读 stdin）
+filecenter pull [-r] [-f] [-q] [-o 本地] /远端   # 下载（- 写 stdout，中断自动续传）
+filecenter mkdir /dir -p               # 建目录
+filecenter rm /path -r                 # 删除
+filecenter mv /a /b -f                 # 移动/改名
+filecenter mount -s main               # 映射为本地盘（Windows）
 ```
 
-**client.yaml 多站点**（免输远端）：查找顺序 **当前目录 → filecenter.exe 所在目录（全局）**：
+连接参数：`--server/--user/--token`，或 `client.yaml` 多站点 + `-s 站点名`（查找顺序：
+当前目录 → 程序目录；优先级：命令行 > `-s` > 环境变量 > `default_site` > 唯一站点自动选中）：
 
 ```yaml
 default_site: main
 site.main.server: "http://192.168.1.10:6266"
 site.main.token:  "xxx"
-# site.main.user: "zhangsan"     # 普通账号时填
-site.lab.server: "http://192.168.1.20:6266"
-site.lab.token:  "yyy"
 ```
 
-配好之后日常命令就是 `filecenter ls /`、`filecenter pull /a.zip .`，跨中心用 `-s lab`。
-
-> 路径规则：远端路径一律以 `/` 开头（相对共享根）；多目录模式首段是别名（`/soft/...`）。
-> flag 位置灵活（前后都行），但建议统一放前。
-
-### ping — 连通性与认证自检
-
-```
-filecenter ping
-服务器 http://127.0.0.1:6266: 可达, 认证 有效
-```
-
-区分三种故障：网络不通（退出码 4）、认证失败（2）、正常（0）。脚本里做前置检查首选它。
-
-### ls / stat / cat — 查看
-
-```
-filecenter ls /                    # 仅名称，目录带 / 后缀
-filecenter ls -l /inbox            # 类型 | 大小 | 修改时间 | 名称
-filecenter stat /a.zip             # 元信息 JSON：{"exists","is_dir","size","mtime","name","path"}
-filecenter cat /configs/app.yaml   # 文件内容直接到 stdout（等价 pull /path -）
-```
-
-`stat` 的 JSON 适合配合脚本解析；路径不存在时退出码 3 且 stdout 无输出。
-
-### push — 上传
-
-```
-filecenter push <本地文件> <远端路径> [-r] [-f] [-q]
-```
-
-| 形式 | 行为 |
-|---|---|
-| `push a.zip /inbox/a.zip` | 上传为指定文件名 |
-| `push a.zip /inbox/` | 远端以 `/` 结尾 → 自动拼本地文件名 |
-| `push - /inbox/stdin.txt` | 从 **stdin** 读内容上传（无长度时自动 chunked 传输） |
-| `push -r ./site /www/site` | 递归上传整个目录（自动逐层 MKCOL） |
-| `-f` | 强制覆盖，跳过增量判断 |
-| `-q` | 静默（进度本来就走 stderr，管道安全） |
-
-**同名文件语义**：客户端先查远端，**大小+mtime 未变 → 跳过**（增量）；有差异 → 上传覆盖；
-服务端对 PUT 无条件原子覆盖（临时文件+改名，不会出现半截文件），并发同名 = 后完成者赢。
-
-管道示例：
-
-```bash
-# bash / Git Bash：打包直传，不落地
-tar czf - ./dist | filecenter push - /builds/app-$(date +%F).tgz
-```
-
-```powershell
-# PowerShell
-Get-Content report.json -Raw | filecenter push - /inbox/report.json
-cmd /c "type big.zip | filecenter push - /inbox/big.zip"   # 大文件建议走文件参数而非管道
-```
-
-### pull — 下载
-
-```
-filecenter pull <远端路径> [<本地>|-] [-o 本地] [-r] [-f] [-q]
-```
-
-| 形式 | 行为 |
-|---|---|
-| `pull /a.zip .` | 下载到当前目录（目标已有同名且未变 → 跳过） |
-| `pull /a.zip D:\tmp\x.zip` | 指定本地文件名 |
-| `pull /a.zip -` 或 `pull /a.zip -o x.zip` | `-` 输出到 stdout / `-o` 等价位置参数 |
-| `pull -r /tools ./mytools` | 递归下载目录（内容直接放入目标目录，rclone 风格；目标为 `.` 时落到 `./tools`） |
-| `-f` | 强制重下 |
-
-**断点续传**：下载中断保留 `<名>.part`，重跑同一命令自动续传；完成后原子改名为正式文件。
-目录不带 `-r` 会报错提示；`-r` 且远端是文件时按普通文件处理。
-
-```bash
-filecenter cat /logs/app.log | grep ERROR          # 不落盘搜索日志
-filecenter pull /data/db.tgz - | sha256sum         # 校验
-```
-
-### mkdir / rm / mv — 修改
-
-```
-filecenter mkdir /inbox/2026-12 -p     # -p 逐级创建（服务端不支持递归 MKCOL，客户端自动拆段）
-filecenter rm /old.txt                 # 文件直接删
-filecenter rm /olddir -r               # 目录需 -r（且服务端 delete_recursive 允许）
-filecenter mv /a.txt /b.txt            # 改名/移动（限同一共享目录内，跨目录 409）
-filecenter mv /tmp.xlsx /f/x.xlsx -f   # -f 覆盖已存在目标（Overwrite:T）
-```
-
-注意 `mv` 语义是"移动或改名"：目标父目录必须已存在；覆盖已存在目标必须显式 `-f`（否则 412）。
-
-### mount / unmount / mounts — 映射盘
-
-见下文「一键挂载（Windows）」，同样接受连接参数与 `-s 站点名`。
-
-### 脚本契约（写自动化必读）
-
-- **退出码**：`0` 成功 / `1` 其他错误 / `2` 认证失败 / `3` 路径不存在 / `4` 网络错误
-- **stdout 只有数据**（ls/cat/stat/pull→-）；进度条、跳过提示、错误信息全在 stderr
-- 所有操作对**服务端锁死规则**透明：越界路径一律报错，不存在"本地特殊处理"
-- 批量幂等示例：
-
-```bash
-filecenter push -r -q ./dist /builds/app || { echo "push 失败"; exit 1; }
-filecenter stat /builds/app/index.html >/dev/null && echo 已发布
-```
-
-### 完整示例：CI 发布产物 + 另一台机器自动更新
-
-```bash
-# 构建机（A）
-tar czf - ./dist | filecenter push --server http://192.168.1.10:6266 --token $FC_TOKEN - /builds/app-latest.tgz
-
-# 目标机（B，定时任务）
-filecenter pull -s main /builds/app-latest.tgz /tmp/app.tgz && tar xzf /tmp/app.tgz -C /opt/app
-```
+脚本契约：退出码 `0` 成功 / `1` 其他 / `2` 认证失败 / `3` 路径不存在 / `4` 网络错误；
+stdout 只有数据，进度与错误走 stderr——管道纯净，同名上传默认按 大小+mtime 增量跳过，`-f` 强制覆盖。
 
 ## 账号与权限
 

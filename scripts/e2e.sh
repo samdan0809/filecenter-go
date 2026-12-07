@@ -113,6 +113,9 @@ got=$(curl.exe -s -b "$WORK/ck" "$BASE/dav/$(printf '%s' 'ui 中文.txt' | sed '
 echo "== 错误路径退出码 =="
 $FC stat /nope.bin >/dev/null 2>&1
 [ $? -eq 3 ] && ok "不存在路径退出码=3" || bad "不存在路径退出码!=3"
+$FC mkdir /nodir/deep >/dev/null 2>&1
+[ $? -ne 0 ] && ok "mkdir 缺父目录报错(不吞 409)" || bad "mkdir 缺父目录应报错"
+$FC mkdir /nodir/deep -p >/dev/null 2>&1 && $FC ls /nodir | grep -q "deep/" && ok "mkdir -p 递归创建" || bad "mkdir -p"
 
 echo "== 多共享目录 root.<别名> =="
 PORT2=18081

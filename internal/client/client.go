@@ -318,8 +318,8 @@ func (c *Client) Mkcol(webPath string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusConflict {
-		// 已存在视为成功（幂等）
+	if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusMethodNotAllowed {
+		// 已存在（405）视为成功（幂等）；409=父目录不存在，是真错误，不能吞
 		return nil
 	}
 	return classifyStatus(resp, "MKCOL")
