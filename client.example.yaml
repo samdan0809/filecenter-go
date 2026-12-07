@@ -1,0 +1,12 @@
+# filecenter 客户端站点配置示例（复制为 client.yaml 使用）
+# 查找顺序：当前目录 client.yaml|toml → filecenter.exe 所在目录（全局）
+# 优先级：--server/--user/--token > 显式 -s 站点 > 环境变量 > default_site > 唯一站点
+
+default_site: main
+
+site.main.server: "http://192.168.1.10:6266"
+site.main.token: "口令或账号密码"
+# site.main.user: "zhangsan"   # 普通账号时填；留空 = 口令即管理员 token
+
+# site.lab.server: "http://192.168.1.20:6266"
+# site.lab.token: "另一个口令"

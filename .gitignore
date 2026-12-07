@@ -1,0 +1,15 @@
+# 二进制
+*.exe
+*.exe~
+/filecenter
+
+# 运行时数据（含口令/本机路径，不进仓库；参考 *.example.yaml）
+config.yaml
+client.yaml
+users.yaml
+
+# 构建/测试产物
+.e2e-work/
+.gocache/
+.gopath/
+*.test

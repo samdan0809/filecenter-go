@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>filecenter 文件中心</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--line:#e3e6ea;--txt:#1f2329;--sub:#6b7280;--pri:#2563eb;--danger:#dc2626}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--txt)}
+button{cursor:pointer;font:inherit;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:6px 14px}
+button:hover{border-color:var(--pri);color:var(--pri)}
+button.primary{background:var(--pri);color:#fff;border-color:var(--pri)}
+button.danger:hover{border-color:var(--danger);color:var(--danger)}
+input{font:inherit;border:1px solid var(--line);border-radius:6px;padding:7px 10px;outline:none}
+input:focus{border-color:var(--pri)}
+#login{max-width:340px;margin:14vh auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:28px}
+#login h1{font-size:20px;margin-bottom:4px}
+#login p{color:var(--sub);margin-bottom:18px;font-size:13px}
+#login input{width:100%;margin-bottom:12px}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:10px 20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:16px;margin-right:8px}
+#crumbs{flex:1;color:var(--sub);word-break:break-all}
+#crumbs a{color:var(--pri);text-decoration:none;cursor:pointer}
+main{max-width:1100px;margin:16px auto;padding:0 16px;display:grid;grid-template-columns:1fr 280px;gap:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td.name{white-space:normal;word-break:break-all;max-width:420px}
+th{color:var(--sub);font-weight:500;font-size:13px}
+tr:hover td{background:#f8fafc}
+a.f{color:var(--pri);text-decoration:none}
+.size,.time{color:var(--sub);font-size:13px}
+#drop{border:2px dashed var(--line);border-radius:8px;padding:10px;margin-bottom:10px;color:var(--sub);text-align:center}
+#drop.over{border-color:var(--pri);color:var(--pri);background:#eff6ff}
+#prog div{margin:4px 0;font-size:13px}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--pri);width:0}
+#status p{font-size:13px;color:var(--sub);margin:2px 0;word-break:break-all}
+#status b{color:var(--txt)}
+.empty{color:var(--sub);text-align:center;padding:24px}
+@media(max-width:820px){main{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div id="login">
+  <h1>filecenter</h1>
+  <p>局域网文件中心 · 主节点管理</p>
+  <input id="username" placeholder="用户名（管理员口令登录可留空）" autocomplete="username">
+  <input id="token" type="password" placeholder="访问口令 / 密码" autofocus>
+  <button class="primary" style="width:100%" onclick="doLogin()">登录</button>
+  <p id="lerr" style="color:var(--danger);margin-top:10px;display:none"></p>
+</div>
+<div id="app" style="display:none">
+<header>
+  <h1>filecenter</h1>
+  <nav id="crumbs"></nav>
+  <button onclick="refresh()">刷新</button>
+  <button onclick="newFolder()">新建目录</button>
+  <button class="primary" onclick="filePick.click()">上传文件</button>
+  <input type="file" id="filePick" multiple hidden>
+  <button id="btnUsers" style="display:none" onclick="toggleUsers()">用户管理</button>
+  <button onclick="doLogout()">退出</button>
+</header>
+<main>
+  <section>
+    <div id="drop">拖拽文件到此处上传</div>
+    <div id="prog"></div>
+    <table>
+      <thead><tr><th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" style="display:none">空目录</div>
+  </section>
+  <div style="display:grid;gap:16px;align-content:start">
+  <section id="status"><h3 style="font-size:14px;margin-bottom:8px">服务状态</h3></section>
+  <section id="users" style="display:none">
+    <h3 style="font-size:14px;margin-bottom:8px">用户管理</h3>
+    <table><thead><tr><th>用户</th><th>权限</th><th>目录</th><th></th></tr></thead><tbody id="urows"></tbody></table>
+    <div style="margin-top:10px;display:grid;gap:6px">
+      <input id="uname" placeholder="用户名">
+      <input id="upass" placeholder="密码" type="password">
+      <label style="font-size:13px"><input type="checkbox" id="urw"> 读写（不勾为只读）</label>
+      <input id="uroots" placeholder="目录别名，逗号分隔；空 = 全部目录">
+      <button class="primary" onclick="saveUser()">添加 / 更新</button>
+    </div>
+  </section>
+  </div>
+</main>
+</div>
+<script>
+const DAV='/dav';
+let cur='/';
+const $=id=>document.getElementById(id);
+const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const encPath=p=>p.split('/').map(encodeURIComponent).join('/');
+const url=p=>DAV+encPath(p);
+// 内部一律使用解码后的原始路径；href 是分段编码的，解码一次还原
+const decHref=h=>h.split('/').map(s=>{try{return decodeURIComponent(s)}catch(e){return s}}).join('/');
+// 拼接目录与文件名，避免根目录产生 //
+const joinPath=(dir,name)=>(dir==='/'?'':dir)+'/'+name;
+// onclick 字符串参数转义
+const jsq=s=>s.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+
+async function api(method,p,opt={}){
+  const r=await fetch(url(p),{method,...opt});
+  if(r.status===401){showLogin();throw new Error('未登录')}
+  return r;
+}
+function showLogin(){$('login').style.display='';$('app').style.display='none'}
+function showApp(){$('login').style.display='none';$('app').style.display='';refresh();loadStatus()}
+
+async function doLogin(){
+  const t=$('token').value;
+  const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'username='+encodeURIComponent($('username').value.trim())+'&token='+encodeURIComponent(t)});
+  if(r.ok){showApp()}else{const e=$('lerr');e.textContent='用户名或口令错误';e.style.display='';}
+}
+async function doLogout(){await fetch('/logout',{method:'POST'});showLogin()}
+
+function fmtSize(n){if(n===undefined)return'-';if(n<1024)return n+' B';if(n<1048576)return(n/1024).toFixed(1)+' KB';if(n<1073741824)return(n/1048576).toFixed(1)+' MB';return(n/1073741824).toFixed(2)+' GB'}
+function fmtTime(s){return new Date(s).toLocaleString()}
+
+function crumbs(){
+  const parts=cur.split('/').filter(Boolean);
+  let h='<a onclick="go(\'/\')">根目录</a>';let acc='';
+  for(const p of parts){acc+='/'+p;h+=' / <a onclick="go(\''+jsq(acc)+'\')">'+esc(p)+'</a>'}
+  $('crumbs').innerHTML=h;
+}
+async function go(p){cur=p.replace(/\/+$/,'')||'/';crumbs();await list()}
+async function refresh(){await list();loadStatus()}
+
+async function list(){
+  const r=await api('PROPFIND',cur,{headers:{Depth:'1'}});
+  if(!r.ok&&r.status!==207){$('rows').innerHTML='';$('empty').textContent='读取失败 '+r.status;$('empty').style.display='';return}
+  const xml=new DOMParser().parseFromString(await r.text(),'application/xml');
+  const rows=[];const self=cur;
+  for(const resp of xml.getElementsByTagNameNS('DAV:','response')){
+    const href=(resp.getElementsByTagNameNS('DAV:','href')[0]||{}).textContent||'';
+    let p=href.startsWith(DAV)?href.slice(DAV.length):href;
+    p=decHref(p);
+    const isDir=!!resp.getElementsByTagNameNS('DAV:','collection').length;
+    if(p.replace(/\/+$/,'')==self.replace(/\/+$/,'')||p.replace(/\/+$/,'')=='')continue;
+    const name=decodeURIComponent(p.split('/').filter(Boolean).pop()||p);
+    const size=(resp.getElementsByTagNameNS('DAV:','getcontentlength')[0]||{}).textContent;
+    const mt=(resp.getElementsByTagNameNS('DAV:','getlastmodified')[0]||{}).textContent;
+    rows.push({p:name&&p,name,isDir,size:+size,mt:mt?new Date(mt).getTime():0});
+  }
+  rows.sort((a,b)=>(b.isDir-a.isDir)||a.name.localeCompare(b.name,'zh'));
+  $('empty').style.display=rows.length?'none':'';
+  $('rows').innerHTML=rows.map(x=>{
+    const rel=x.p.startsWith('/')?x.p:'/'+x.p;
+    const act=x.isDir?`<button onclick="go('${jsq(rel)}')">打开</button>`
+      :`<a class="f" href="${url(rel)}" download="${esc(x.name)}">下载</a>`;
+    return `<tr><td class="name">${x.isDir?'📁 ':'📄 '}<a class="f" ${x.isDir?`onclick="go('${jsq(rel)}')" style="cursor:pointer"`:`href="${url(rel)}" target="_blank"`}>${esc(x.name)}</a></td>
+    <td class="size">${x.isDir?'-':fmtSize(x.size)}</td><td class="time">${x.mt?fmtTime(x.mt):'-'}</td>
+    <td>${act} <button onclick="renameIt('${jsq(rel)}')">改名</button> <button class="danger" onclick="del('${jsq(rel)}','${esc(x.name)}')">删除</button></td></tr>`}).join('');
+}
+
+async function newFolder(){
+  const n=prompt('新目录名');if(!n)return;
+  const r=await api('MKCOL',joinPath(cur,n.trim()));
+  if(r.ok||r.status===405)await list();else alert('创建失败 '+r.status);
+}
+async function del(p,name){
+  if(!confirm('确认删除 '+decodeURIComponent(name)+' ？（目录将递归删除）'))return;
+  const r=await api('DELETE',p);
+  if(r.ok||r.status===204)await list();else alert('删除失败 '+r.status);
+}
+async function renameIt(p){
+  const old=p.split('/').pop();
+  const n=prompt('新名称',old);if(!n||n==old)return;
+  const parent=p.slice(0,p.lastIndexOf('/'));
+  const r=await api('MOVE',p,{headers:{Destination:location.origin+DAV+encPath(parent)+'/'+encodeURIComponent(n.trim()),Overwrite:'F'}});
+  if(r.ok||r.status===201)await list();else alert('改名失败 '+r.status);
+}
+
+function upload(file,relPath){
+  const li=document.createElement('div');
+  li.innerHTML=`${esc(file.name)} <span class="size">${fmtSize(file.size)}</span><div class="bar"><i></i></div>`;
+  $('prog').appendChild(li);const bar=li.querySelector('i');
+  const x=new XMLHttpRequest();
+  x.open('PUT',url(relPath));
+  x.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(e.loaded/e.total*100).toFixed(1)+'%'};
+  x.onload=()=>{bar.style.background=x.status<300?'#16a34a':'var(--danger)';bar.style.width='100%';
+    setTimeout(()=>{li.remove();list()},1200)};
+  x.onerror=()=>{li.innerHTML=`${esc(file.name)} 上传失败`;setTimeout(()=>li.remove(),2000)};
+  x.send(file);
+}
+$('filePick').onchange=()=>{for(const f of filePick.files)upload(f,joinPath(cur,f.name));filePick.value=''};
+const drop=$('drop');
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');for(const f of e.dataTransfer.files)upload(f,joinPath(cur,f.name))};
+
+async function loadStatus(){
+  try{
+    const r=await fetch('/api/status');if(!r.ok)return;
+    const s=await r.json();
+    isAdmin=!!s.is_admin;
+    $('btnUsers').style.display=isAdmin?'':'none';
+    if(!isAdmin)$('users').style.display='none';
+    const up=Math.floor(s.uptime_s/86400),hr=Math.floor(s.uptime_s%86400/3600);
+    $('status').innerHTML=`<h3 style="font-size:14px;margin-bottom:8px">服务状态</h3>
+    <p>版本 <b>v${esc(s.version)}</b> · 运行 <b>${up}天${hr}小时</b></p>
+    <p>登录 <b>${esc(s.user||'-')}</b>${isAdmin?'（管理员）':''}</p>
+    <p>根目录 <b>${esc(s.root)}</b></p>
+    <p>占用 <b>${fmtSize(s.disk_bytes)}</b> · 文件 <b>${s.disk_files}</b> 个</p>
+    <p>活跃传输 <b>${s.active_requests}</b> · 写权限 <b>${s.write_enabled?'开放':'只读'}</b></p>`;
+  }catch(e){}
+}
+
+let isAdmin=false;
+function toggleUsers(){const u=$('users');if(u.style.display==='none'){u.style.display='';loadUsers()}else u.style.display='none'}
+async function loadUsers(){
+  const r=await fetch('/api/users');if(!r.ok)return;
+  const d=await r.json();
+  $('urows').innerHTML=(d.users||[]).map(u=>`<tr><td>${esc(u.name)}</td><td>${u.rw?'读写':'只读'}</td><td>${esc((u.roots||[]).join(', ')||'全部')}</td><td><button class="danger" onclick="delUser('${jsq(u.name)}')">删</button></td></tr>`).join('')||'<tr><td colspan="4" class="size">暂无用户</td></tr>';
+}
+async function saveUser(){
+  const name=$('uname').value.trim(),pass=$('upass').value;
+  if(!name||!pass){alert('用户名与密码必填');return}
+  const roots=$('uroots').value.split(',').map(s=>s.trim()).filter(Boolean);
+  const r=await fetch('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,pass,rw:$('urw').checked,roots})});
+  const d=await r.json().catch(()=>({ok:r.ok}));
+  if(d.ok){$('upass').value='';loadUsers()}else alert('保存失败: '+(d.error||r.status));
+}
+async function delUser(n){
+  if(!confirm('删除用户 '+n+' ？'))return;
+  const r=await fetch('/api/users/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n})});
+  const d=await r.json().catch(()=>({ok:r.ok}));
+  if(!d.ok)alert('删除失败: '+(d.error||r.status));
+  loadUsers();
+}
+
+$('token').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin()});
+// 探测已有会话
+fetch('/api/status').then(r=>{if(r.ok)showApp();else showLogin()});
+</script>
+</body>
+</html>
