@@ -29,7 +29,7 @@ import (
 //go:embed fs
 var uiFS embed.FS
 
-var Version = "0.1.0"
+var Version = "0.0.1"
 
 type Server struct {
 	cfg      *config.Config

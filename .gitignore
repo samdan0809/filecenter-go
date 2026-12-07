@@ -9,6 +9,7 @@ client.yaml
 users.yaml
 
 # 构建/测试产物
+dist/
 .e2e-work/
 .gocache/
 .gopath/
