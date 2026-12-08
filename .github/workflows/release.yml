@@ -51,10 +51,15 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: bundle install scripts
+        run: |
+          cp scripts/install-mac.sh dist/install-mac.sh
+          chmod +x dist/install-mac.sh
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

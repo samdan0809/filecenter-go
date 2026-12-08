@@ -137,6 +137,28 @@ Windows 原生映射 WebDAV 有三个已知坑，mount 前会自动检测：
 
 > Linux / macOS 不封装系统挂载：运行 `filecenter mount` 会打印 rclone / davfs2（Linux）或访达"连接服务器"（macOS）的现成命令，照着执行即可。
 
+## macOS 快速开始
+
+发布物是**单二进制**（无安装包、无需安装）：Apple Silicon（M1~M4）用 `filecenter-darwin-arm64`，Intel 用 `filecenter-darwin-amd64`。
+
+一键脚本（下载 → 授权 → 去隔离 → 装入 PATH）：
+
+```
+curl -fsSL https://raw.githubusercontent.com/samdan0809/filecenter-go/main/scripts/install-mac.sh | bash
+# GitHub 慢/不通时改用 gitee 源：
+curl -fsSL https://gitee.com/samdan/filecenter-go/raw/main/scripts/install-mac.sh | bash -s -- v0.0.2
+```
+
+手动三步等价：
+
+```
+chmod +x filecenter-darwin-arm64
+sudo mv filecenter-darwin-arm64 /usr/local/bin/filecenter
+xattr -d com.apple.quarantine /usr/local/bin/filecenter   # 去 Gatekeeper「无法验证开发者」拦截
+```
+
+未做开发者签名（需 $99/年 Apple 账号），首次运行被 Gatekeeper 拦属正常，去隔离或 系统设置→隐私与安全性→仍要打开 即可。挂载走 访达 → 前往 → 连接服务器 → `http://中心IP:6266/dav`，或 `filecenter mount` 查看 rclone 指引。
+
 ## Linux 部署
 
 服务端与 CLI 均为纯标准库，支持 `linux/amd64`、`linux/arm64`（NAS/树莓派）。从 [Releases](https://github.com/samdan0809/filecenter-go/releases) 下载对应二进制：
