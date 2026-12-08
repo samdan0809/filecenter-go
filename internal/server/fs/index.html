@@ -103,6 +103,16 @@ const decHref=h=>h.split('/').map(s=>{try{return decodeURIComponent(s)}catch(e){
 const joinPath=(dir,name)=>(dir==='/'?'':dir)+'/'+name;
 // onclick 字符串参数转义
 const jsq=s=>s.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+// 轻量 toast
+let toastTimer;
+function toast(msg){
+  let t=$('toast');
+  if(!t){t=document.createElement('div');t.id='toast';
+    t.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;z-index:99;max-width:80vw;box-shadow:0 4px 16px rgba(0,0,0,.25)';
+    document.body.appendChild(t)}
+  t.textContent=msg;t.style.display='block';
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display='none',3500);
+}
 
 async function api(method,p,opt={}){
   const r=await fetch(url(p),{method,...opt});
@@ -176,19 +186,23 @@ async function renameIt(p){
   if(r.ok||r.status===201)await list();else alert('改名失败 '+r.status);
 }
 
-function upload(file,relPath){
-  const li=document.createElement('div');
-  li.innerHTML=`${esc(file.name)} <span class="size">${fmtSize(file.size)}</span><div class="bar"><i></i></div>`;
-  $('prog').appendChild(li);const bar=li.querySelector('i');
-  const x=new XMLHttpRequest();
-  x.open('PUT',url(relPath));
-  x.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(e.loaded/e.total*100).toFixed(1)+'%'};
-  x.onload=()=>{bar.style.background=x.status<300?'#16a34a':'var(--danger)';bar.style.width='100%';
-    setTimeout(()=>{li.remove();list()},1200)};
-  x.onerror=()=>{li.innerHTML=`${esc(file.name)} 上传失败`;setTimeout(()=>li.remove(),2000)};
-  x.send(file);
+let upTotal=0,upDone=0,upFail=[];
+function uploadOne(file,relPath){
+  return new Promise(res=>{
+    const li=document.createElement('div');
+    li.innerHTML=`${esc(relPath)} <span class="size">${fmtSize(file.size)}</span><div class="bar"><i></i></div>`;
+    $('prog').appendChild(li);const bar=li.querySelector('i');
+    const x=new XMLHttpRequest();
+    x.open('PUT',url(relPath));
+    x.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(e.loaded/e.total*100).toFixed(1)+'%'};
+    x.onload=()=>{bar.style.background=x.status<300?'#16a34a':'var(--danger)';bar.style.width='100%';
+      upDone++;if(x.status>=300)upFail.push(relPath+' ('+x.status+')');
+      setTimeout(()=>li.remove(),1500);res()};
+    x.onerror=()=>{upDone++;upFail.push(relPath+' (不可达)');li.innerHTML=`${esc(relPath)} 上传失败`;setTimeout(()=>li.remove(),2500);res()};
+    x.send(file);
+  });
 }
-// 批量上传：先建全部父目录（去重+按深度），再并发 PUT
+// 批量上传：先建全部父目录（去重+按深度），再限并发 PUT + 失败汇总
 async function uploadMany(items){
   if(!items.length)return;
   const dirs=new Set();
@@ -198,29 +212,41 @@ async function uploadMany(items){
   }
   const sorted=[...dirs].sort((a,b)=>a.split('/').length-b.split('/').length);
   for(const d of sorted)await api('MKCOL',joinPath(cur,d)).catch(()=>{});
-  for(const {f,rel} of items)upload(f,joinPath(cur,rel));
+  upTotal=items.length;upDone=0;upFail=[];
+  if(items.length>1)toast('开始上传 '+items.length+' 个文件');
+  let idx=0;
+  await Promise.all(Array.from({length:Math.min(6,items.length)},async()=>{
+    while(idx<items.length){const it=items[idx++];await uploadOne(it.f,joinPath(cur,it.rel))}
+  }));
+  if(upFail.length)alert(upFail.length+'/'+upTotal+' 个文件上传失败：\n'+upFail.slice(0,20).join('\n')+(upFail.length>20?'\n…':''));
+  else toast('上传完成（'+upTotal+' 个文件）');
+  upTotal=0;upDone=0;list();
 }
 $('filePick').onchange=()=>{uploadMany([...filePick.files].map(f=>({f,rel:f.name})));filePick.value=''};
 $('dirPick').onchange=()=>{uploadMany([...dirPick.files].filter(f=>f.webkitRelativePath).map(f=>({f,rel:f.webkitRelativePath})));dirPick.value=''};
 const drop=$('drop');
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
 drop.ondragleave=()=>drop.classList.remove('over');
-const fileOf=entry=>new Promise(res=>entry.file(f=>res(f)));
-function readEntry(entry,path,out){
-  if(entry.isFile)return fileOf(entry).then(f=>out.push({f,rel:path+entry.name}));
-  if(!entry.isDirectory)return Promise.resolve();
-  const reader=entry.createReader();
+// Chrome 已知 bug：回调内同步连续调用 readEntries 会重复返回同一批前 100 条 → 必须 setTimeout 推迟 + fullPath 去重
+const fileOf=entry=>new Promise(res=>entry.file(f=>res(f),()=>res(null)));
+function readDirEntries(reader){
+  const acc=[];const seen=new Set();
   return new Promise(resolve=>{
-    const acc=[];
-    const pump=()=>reader.readEntries(async batch=>{
-      if(!batch.length){
-        await Promise.all(acc.map(en=>readEntry(en,path+entry.name+'/',out)));
-        resolve();return;
-      }
-      acc.push(...batch);pump();
-    },()=>resolve());
+    const pump=()=>reader.readEntries(batch=>{
+      if(!batch.length){resolve(acc);return}
+      const before=seen.size;
+      for(const en of batch)if(!seen.has(en.fullPath)){seen.add(en.fullPath);acc.push(en)}
+      if(seen.size===before){resolve(acc);return}
+      setTimeout(pump,0);
+    },()=>resolve(acc));
     pump();
   });
+}
+async function readEntry(entry,path,out){
+  if(entry.isFile){const f=await fileOf(entry);if(f)out.push({f,rel:path+entry.name});return}
+  if(!entry.isDirectory)return;
+  const kids=await readDirEntries(entry.createReader());
+  for(const en of kids)await readEntry(en,path+entry.name+'/',out);
 }
 drop.ondrop=async e=>{
   e.preventDefault();drop.classList.remove('over');
@@ -229,7 +255,7 @@ drop.ondrop=async e=>{
   for(const it of its){
     const en=it.webkitGetAsEntry&&it.webkitGetAsEntry();
     if(!en)continue;
-    if(en.isFile)jobs.push(fileOf(en).then(f=>out.push({f,rel:f.name})));
+    if(en.isFile)jobs.push(fileOf(en).then(f=>{if(f)out.push({f,rel:f.name})}));
     else if(en.isDirectory)jobs.push(readEntry(en,'',out));
   }
   if(!its.length)for(const f of e.dataTransfer.files)out.push({f,rel:f.name});
