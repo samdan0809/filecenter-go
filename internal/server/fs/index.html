@@ -58,13 +58,15 @@ a.f{color:var(--pri);text-decoration:none}
   <button onclick="refresh()">刷新</button>
   <button onclick="newFolder()">新建目录</button>
   <button class="primary" onclick="filePick.click()">上传文件</button>
+  <button class="primary" onclick="dirPick.click()">上传文件夹</button>
   <input type="file" id="filePick" multiple hidden>
+  <input type="file" id="dirPick" webkitdirectory directory multiple hidden>
   <button id="btnUsers" style="display:none" onclick="toggleUsers()">用户管理</button>
   <button onclick="doLogout()">退出</button>
 </header>
 <main>
   <section>
-    <div id="drop">拖拽文件到此处上传</div>
+    <div id="drop">拖拽文件 / 文件夹到此处上传</div>
     <div id="prog"></div>
     <table>
       <thead><tr><th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
@@ -186,11 +188,54 @@ function upload(file,relPath){
   x.onerror=()=>{li.innerHTML=`${esc(file.name)} 上传失败`;setTimeout(()=>li.remove(),2000)};
   x.send(file);
 }
-$('filePick').onchange=()=>{for(const f of filePick.files)upload(f,joinPath(cur,f.name));filePick.value=''};
+// 批量上传：先建全部父目录（去重+按深度），再并发 PUT
+async function uploadMany(items){
+  if(!items.length)return;
+  const dirs=new Set();
+  for(const {rel} of items){
+    let i=rel.indexOf('/');
+    while(i>0){dirs.add(rel.slice(0,i));i=rel.indexOf('/',i+1)}
+  }
+  const sorted=[...dirs].sort((a,b)=>a.split('/').length-b.split('/').length);
+  for(const d of sorted)await api('MKCOL',joinPath(cur,d)).catch(()=>{});
+  for(const {f,rel} of items)upload(f,joinPath(cur,rel));
+}
+$('filePick').onchange=()=>{uploadMany([...filePick.files].map(f=>({f,rel:f.name})));filePick.value=''};
+$('dirPick').onchange=()=>{uploadMany([...dirPick.files].filter(f=>f.webkitRelativePath).map(f=>({f,rel:f.webkitRelativePath})));dirPick.value=''};
 const drop=$('drop');
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
 drop.ondragleave=()=>drop.classList.remove('over');
-drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');for(const f of e.dataTransfer.files)upload(f,joinPath(cur,f.name))};
+const fileOf=entry=>new Promise(res=>entry.file(f=>res(f)));
+function readEntry(entry,path,out){
+  if(entry.isFile)return fileOf(entry).then(f=>out.push({f,rel:path+entry.name}));
+  if(!entry.isDirectory)return Promise.resolve();
+  const reader=entry.createReader();
+  return new Promise(resolve=>{
+    const acc=[];
+    const pump=()=>reader.readEntries(async batch=>{
+      if(!batch.length){
+        await Promise.all(acc.map(en=>readEntry(en,path+entry.name+'/',out)));
+        resolve();return;
+      }
+      acc.push(...batch);pump();
+    },()=>resolve());
+    pump();
+  });
+}
+drop.ondrop=async e=>{
+  e.preventDefault();drop.classList.remove('over');
+  const out=[];const jobs=[];
+  const its=[...(e.dataTransfer.items||[])];
+  for(const it of its){
+    const en=it.webkitGetAsEntry&&it.webkitGetAsEntry();
+    if(!en)continue;
+    if(en.isFile)jobs.push(fileOf(en).then(f=>out.push({f,rel:f.name})));
+    else if(en.isDirectory)jobs.push(readEntry(en,'',out));
+  }
+  if(!its.length)for(const f of e.dataTransfer.files)out.push({f,rel:f.name});
+  await Promise.all(jobs);
+  uploadMany(out);
+};
 
 async function loadStatus(){
   try{

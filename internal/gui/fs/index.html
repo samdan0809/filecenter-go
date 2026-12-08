@@ -43,12 +43,14 @@ a.f{color:var(--pri);text-decoration:none}
   <nav id="crumbs"></nav>
   <button onclick="refresh()">刷新</button>
   <button onclick="newFolder()">新建目录</button>
-  <button class="primary" onclick="filePick.click()">上传</button>
+  <button class="primary" onclick="filePick.click()">上传文件</button>
+  <button class="primary" onclick="dirPick.click()">上传文件夹</button>
   <input type="file" id="filePick" multiple hidden>
+  <input type="file" id="dirPick" webkitdirectory directory multiple hidden>
 </header>
 <main>
 <section>
-  <div id="drop">拖拽文件到此处上传</div>
+  <div id="drop">拖拽文件 / 文件夹到此处上传</div>
   <div id="prog"></div>
   <table>
     <thead><tr><th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
@@ -137,25 +139,75 @@ async function renameIt(p){
   if(r.ok||r.status===201){toast('已改名');await list()}else alert('改名失败 '+r.status);
 }
 
-function upload(file){
-  const rel=joinPath(cur,file.name);
+let upTotal=0,upDone=0;
+function upload(file,rel){
+  const dst=joinPath(cur,rel);
   const li=document.createElement('div');
-  li.innerHTML=`${esc(file.name)} <span class="size">${fmtSize(file.size)}</span><div class="bar"><i></i></div>`;
+  li.innerHTML=`${esc(rel)} <span class="size">${fmtSize(file.size)}</span><div class="bar"><i></i></div>`;
   $('prog').appendChild(li);const bar=li.querySelector('i');
   const x=new XMLHttpRequest();
-  x.open('PUT',url(rel));
+  x.open('PUT',url(dst));
   x.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(e.loaded/e.total*100).toFixed(1)+'%'};
   x.onload=()=>{bar.style.background=x.status<300?'var(--ok)':'var(--danger)';bar.style.width='100%';
-    if(x.status>=300)toast('上传失败 '+x.status);else toast('已上传 '+file.name);
-    setTimeout(()=>{li.remove();list()},1200)};
-  x.onerror=()=>{li.innerHTML=`${esc(file.name)} 上传失败（中心不可达）`;setTimeout(()=>li.remove(),2500)};
+    upDone++;
+    if(x.status>=300)toast('上传失败 '+rel+' ('+x.status+')');
+    if(upDone>=upTotal){upTotal=0;upDone=0;toast('上传完成');list()}
+    setTimeout(()=>li.remove(),1500)};
+  x.onerror=()=>{upDone++;li.innerHTML=`${esc(rel)} 上传失败（中心不可达）`;setTimeout(()=>li.remove(),2500)};
   x.send(file);
 }
-$('filePick').onchange=()=>{for(const f of filePick.files)upload(f);filePick.value=''};
+// 收集全部父目录 → 去重 → 按深度排序 → 逐个 MKCOL（405 已存在视为成功）→ 再并发 PUT
+async function uploadMany(items){
+  if(!items.length)return;
+  const dirs=new Set();
+  for(const {rel} of items){
+    let i=rel.indexOf('/');
+    while(i>0){dirs.add(rel.slice(0,i));i=rel.indexOf('/',i+1)}
+  }
+  const sorted=[...dirs].sort((a,b)=>a.split('/').length-b.split('/').length);
+  for(const d of sorted)await api('MKCOL',joinPath(cur,d)).catch(()=>{});
+  upTotal=items.length;upDone=0;
+  if(items.length>1)toast('开始上传 '+items.length+' 个文件');
+  for(const {f,rel} of items)upload(f,rel);
+}
+$('filePick').onchange=()=>{uploadMany([...filePick.files].map(f=>({f,rel:f.name})));filePick.value=''};
+// webkitdirectory：files 自带 webkitRelativePath（含顶层文件夹名）
+$('dirPick').onchange=()=>{uploadMany([...dirPick.files].filter(f=>f.webkitRelativePath).map(f=>({f,rel:f.webkitRelativePath})));dirPick.value=''};
 const drop=$('drop');
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
 drop.ondragleave=()=>drop.classList.remove('over');
-drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');for(const f of e.dataTransfer.files)upload(f)};
+// 拖拽：webkitGetAsEntry 递归读目录（readEntries 每批最多 100 条，需循环；file() 是回调式需包 Promise）
+const fileOf=entry=>new Promise(res=>entry.file(f=>res(f)));
+function readEntry(entry,path,out){
+  if(entry.isFile)return fileOf(entry).then(f=>out.push({f,rel:path+entry.name}));
+  if(!entry.isDirectory)return Promise.resolve();
+  const reader=entry.createReader();
+  return new Promise(resolve=>{
+    const acc=[];
+    const pump=()=>reader.readEntries(async batch=>{
+      if(!batch.length){
+        await Promise.all(acc.map(en=>readEntry(en,path+entry.name+'/',out)));
+        resolve();return;
+      }
+      acc.push(...batch);pump();
+    },()=>resolve());
+    pump();
+  });
+}
+drop.ondrop=async e=>{
+  e.preventDefault();drop.classList.remove('over');
+  const out=[];const jobs=[];
+  const its=[...(e.dataTransfer.items||[])];
+  for(const it of its){
+    const en=it.webkitGetAsEntry&&it.webkitGetAsEntry();
+    if(!en)continue;
+    if(en.isFile)jobs.push(fileOf(en).then(f=>out.push({f,rel:f.name})));
+    else if(en.isDirectory)jobs.push(readEntry(en,'',out));
+  }
+  if(!its.length)for(const f of e.dataTransfer.files)out.push({f,rel:f.name});
+  await Promise.all(jobs);
+  uploadMany(out);
+};
 
 async function loadSites(){
   try{
