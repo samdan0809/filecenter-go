@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>filecenter 客户端</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--line:#e3e6ea;--txt:#1f2329;--sub:#6b7280;--pri:#2563eb;--ok:#16a34a;--danger:#dc2626}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--txt)}
+button{cursor:pointer;font:inherit;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:6px 14px}
+button:hover{border-color:var(--pri);color:var(--pri)}
+button.primary{background:var(--pri);color:#fff;border-color:var(--pri)}
+button.danger:hover{border-color:var(--danger);color:var(--danger)}
+select,input{font:inherit;border:1px solid var(--line);border-radius:6px;padding:6px 10px;outline:none;background:var(--card)}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:10px 20px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header h1{font-size:16px;margin-right:4px}
+#crumbs{flex:1;color:var(--sub);word-break:break-all;min-width:180px}
+#crumbs a{color:var(--pri);text-decoration:none;cursor:pointer}
+main{max-width:1000px;margin:16px auto;padding:0 16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td.name{white-space:normal;word-break:break-all;max-width:460px}
+th{color:var(--sub);font-weight:500;font-size:13px}
+tr:hover td{background:#f8fafc}
+a.f{color:var(--pri);text-decoration:none}
+.size,.time{color:var(--sub);font-size:13px}
+#drop{border:2px dashed var(--line);border-radius:8px;padding:10px;margin-bottom:10px;color:var(--sub);text-align:center}
+#drop.over{border-color:var(--pri);color:var(--pri);background:#eff6ff}
+#prog div{margin:4px 0;font-size:13px}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--pri);width:0}
+.empty{color:var(--sub);text-align:center;padding:24px}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#111827;color:#fff;padding:8px 18px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none}
+#toast.show{opacity:.92}
+</style>
+</head>
+<body>
+<header>
+  <h1>filecenter</h1>
+  <select id="site" title="切换中心站点" onchange="switchSite(this.value)"></select>
+  <nav id="crumbs"></nav>
+  <button onclick="refresh()">刷新</button>
+  <button onclick="newFolder()">新建目录</button>
+  <button class="primary" onclick="filePick.click()">上传</button>
+  <input type="file" id="filePick" multiple hidden>
+</header>
+<main>
+<section>
+  <div id="drop">拖拽文件到此处上传</div>
+  <div id="prog"></div>
+  <table>
+    <thead><tr><th>名称</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="empty" id="empty" style="display:none">空目录</div>
+</section>
+</main>
+<div id="toast"></div>
+<script>
+const SRV='/proxy';           // 本地代理前缀，后端注入认证转发到中心 /dav
+const REMOTE='/dav';          // 中心 WebDAV 挂载点（PROPFIND href 前缀）
+let cur='/';
+const $=id=>document.getElementById(id);
+const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const encPath=p=>p.split('/').map(encodeURIComponent).join('/');
+const url=p=>SRV+encPath(p);
+const decHref=h=>h.split('/').map(s=>{try{return decodeURIComponent(s)}catch(e){return s}}).join('/');
+const joinPath=(dir,name)=>(dir==='/'?'':dir)+'/'+name;
+const jsq=s=>s.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2200)}
+function fmtSize(n){if(n===undefined)return'-';if(n<1024)return n+' B';if(n<1048576)return(n/1024).toFixed(1)+' KB';if(n<1073741824)return(n/1048576).toFixed(1)+' MB';return(n/1073741824).toFixed(2)+' GB'}
+function fmtTime(s){return new Date(s).toLocaleString()}
+
+async function api(method,p,opt={}){
+  const r=await fetch(url(p),{method,...opt});
+  if(r.status===401)toast('中心认证失败：请在配置中检查口令/账号');
+  return r;
+}
+function crumbs(){
+  const parts=cur.split('/').filter(Boolean);
+  let h='<a onclick="go(\'/\')">全部文件</a>';let acc='';
+  for(const p of parts){acc+='/'+p;h+=' / <a onclick="go(\''+jsq(acc)+'\')">'+esc(p)+'</a>'}
+  $('crumbs').innerHTML=h;
+}
+async function go(p){cur=p.replace(/\/+$/,'')||'/';crumbs();await list()}
+async function refresh(){await list()}
+
+async function list(){
+  const r=await api('PROPFIND',cur,{headers:{Depth:'1'}});
+  if(!r.ok&&r.status!==207){
+    let msg='读取失败 '+r.status;
+    try{if(r.status===502)msg=await r.text()}catch(e){}
+    $('rows').innerHTML='';$('empty').textContent=msg;$('empty').style.display='';return
+  }
+  const xml=new DOMParser().parseFromString(await r.text(),'application/xml');
+  const rows=[];const self=cur;
+  for(const resp of xml.getElementsByTagNameNS('DAV:','response')){
+    const href=(resp.getElementsByTagNameNS('DAV:','href')[0]||{}).textContent||'';
+    let p=href.startsWith(REMOTE)?href.slice(REMOTE.length):href;
+    p=decHref(p);
+    const isDir=!!resp.getElementsByTagNameNS('DAV:','collection').length;
+    if(p.replace(/\/+$/,'')==self.replace(/\/+$/,'')||p.replace(/\/+$/,'')=='')continue;
+    const name=p.split('/').filter(Boolean).pop()||p;
+    const size=(resp.getElementsByTagNameNS('DAV:','getcontentlength')[0]||{}).textContent;
+    const mt=(resp.getElementsByTagNameNS('DAV:','getlastmodified')[0]||{}).textContent;
+    rows.push({p:name&&p,name,isDir,size:+size,mt:mt?new Date(mt).getTime():0});
+  }
+  rows.sort((a,b)=>(b.isDir-a.isDir)||a.name.localeCompare(b.name,'zh'));
+  $('empty').style.display=rows.length?'none':'';
+  $('empty').textContent='空目录';
+  $('rows').innerHTML=rows.map(x=>{
+    const rel=x.p.startsWith('/')?x.p:'/'+x.p;
+    const act=x.isDir?`<button onclick="go('${jsq(rel)}')">打开</button>`
+      :`<a class="f" href="${url(rel)}" download="${esc(x.name)}">下载</a>`;
+    return `<tr><td class="name">${x.isDir?'📁 ':'📄 '}<a class="f" ${x.isDir?`onclick="go('${jsq(rel)}')" style="cursor:pointer"`:`href="${url(rel)}" target="_blank"`}>${esc(x.name)}</a></td>
+    <td class="size">${x.isDir?'-':fmtSize(x.size)}</td><td class="time">${x.mt?fmtTime(x.mt):'-'}</td>
+    <td>${act} <button onclick="renameIt('${jsq(rel)}')">改名</button> <button class="danger" onclick="del('${jsq(rel)}','${esc(x.name)}')">删除</button></td></tr>`}).join('');
+}
+
+async function newFolder(){
+  const n=prompt('新目录名');if(!n)return;
+  const r=await api('MKCOL',joinPath(cur,n.trim()));
+  if(r.ok||r.status===405){toast('已创建');await list()}else alert('创建失败 '+r.status);
+}
+async function del(p,name){
+  if(!confirm('确认删除 '+name+' ？（目录将递归删除）'))return;
+  const r=await api('DELETE',p);
+  if(r.ok||r.status===204){toast('已删除');await list()}else alert('删除失败 '+r.status);
+}
+async function renameIt(p){
+  const old=p.split('/').pop();
+  const n=prompt('新名称',old);if(!n||n==old)return;
+  const parent=p.slice(0,p.lastIndexOf('/'));
+  const r=await api('MOVE',p,{headers:{Destination:location.origin+SRV+encPath(parent)+'/'+encodeURIComponent(n.trim()),Overwrite:'F'}});
+  if(r.ok||r.status===201){toast('已改名');await list()}else alert('改名失败 '+r.status);
+}
+
+function upload(file){
+  const rel=joinPath(cur,file.name);
+  const li=document.createElement('div');
+  li.innerHTML=`${esc(file.name)} <span class="size">${fmtSize(file.size)}</span><div class="bar"><i></i></div>`;
+  $('prog').appendChild(li);const bar=li.querySelector('i');
+  const x=new XMLHttpRequest();
+  x.open('PUT',url(rel));
+  x.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(e.loaded/e.total*100).toFixed(1)+'%'};
+  x.onload=()=>{bar.style.background=x.status<300?'var(--ok)':'var(--danger)';bar.style.width='100%';
+    if(x.status>=300)toast('上传失败 '+x.status);else toast('已上传 '+file.name);
+    setTimeout(()=>{li.remove();list()},1200)};
+  x.onerror=()=>{li.innerHTML=`${esc(file.name)} 上传失败（中心不可达）`;setTimeout(()=>li.remove(),2500)};
+  x.send(file);
+}
+$('filePick').onchange=()=>{for(const f of filePick.files)upload(f);filePick.value=''};
+const drop=$('drop');
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');for(const f of e.dataTransfer.files)upload(f)};
+
+async function loadSites(){
+  try{
+    const r=await fetch('/api/local/sites');const d=await r.json();
+    $('site').innerHTML=(d.sites||[]).map(s=>`<option value="${esc(s.name)}"${s.active?' selected':''}>${esc(s.name)} · ${esc(s.server)}</option>`).join('');
+  }catch(e){}
+}
+async function switchSite(name){
+  const r=await fetch('/api/local/switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({site:name})});
+  if(r.ok){toast('已切换到 '+name);cur='/';crumbs();await list()}
+}
+
+crumbs();list();loadSites();
+</script>
+</body>
+</html>

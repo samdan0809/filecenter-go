@@ -42,6 +42,7 @@ filecenter push <local|-> /remote    # 上传；- 读 stdin；-r 递归目录
 filecenter mkdir /dir -p             # 建目录（-p 递归）
 filecenter mv /a /b -f               # 移动/改名（-f 覆盖已存在）
 filecenter rm /path -r               # 删除（-r 递归）
+# 另有 filecenter gui -s main：可视化客户端（本地代理+浏览器，给人用；AI 无需调用）
 ```
 
 注意：flag 可放位置参数前后，但建议统一放前面；远端路径必须 `/` 开头。

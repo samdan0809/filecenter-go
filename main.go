@@ -15,6 +15,7 @@ import (
 
 	"filecenter/internal/client"
 	"filecenter/internal/config"
+	"filecenter/internal/gui"
 	"filecenter/internal/mount"
 	"filecenter/internal/server"
 )
@@ -40,6 +41,9 @@ const usage = `filecenter —— 局域网文件中心（WebDAV 底座，零依�
   filecenter mount   [--drive Z:] [--fix] [--persist]
   filecenter unmount <盘符> | --all
   filecenter mounts
+
+可视化客户端（本地代理+浏览器界面，凭据自动注入）:
+  filecenter gui  [-s 站点|--server ... --user ... --token ...] [--port N] [--no-browser]
 
 连接参数（客户端命令通用）:
    client.yaml 配置多站点后直接用 -s 站点名（无需 --server/--token）:
@@ -88,6 +92,8 @@ func main() {
 		err = runPing(args)
 	case "mount":
 		err = runMount(args)
+	case "gui":
+		err = runGui(args)
 	case "unmount":
 		err = runUnmount(args)
 	case "mounts":
@@ -440,6 +446,40 @@ func runPing(args []string) error {
 		return err
 	}
 	return c.Ping()
+}
+
+// ---------- gui（可视化客户端） ----------
+
+func runGui(args []string) error {
+	fs := flag.NewFlagSet("gui", flag.ExitOnError)
+	cf := addClientFlags(fs)
+	port := fs.Int("port", 0, "本地端口（0 = 自动挑选空闲端口）")
+	noBrowser := fs.Bool("no-browser", false, "不自动打开浏览器，仅打印地址")
+	if err := parsePermissive(fs, args); err != nil {
+		return err
+	}
+	server, user, token, err := resolveConn(cf)
+	if err != nil {
+		return err
+	}
+	// 站点列表：client.yaml 全部站点 + （如显式给了 --server）"命令行"项
+	var sites []gui.Target
+	defName := ""
+	if cc := clientConfig(); cc != nil {
+		for _, s := range cc.Sites {
+			sites = append(sites, gui.Target{Name: s.Name, Server: s.Server, User: s.User, Token: s.Token})
+			if s.Server == server && s.Token == token {
+				defName = s.Name
+			}
+		}
+	}
+	if defName == "" {
+		sites = append([]gui.Target{{Name: "命令行", Server: server, User: user, Token: token}}, sites...)
+		defName = "命令行"
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return gui.Run(ctx, gui.Options{Port: *port, Silent: *noBrowser, Sites: sites, DefaultSite: defName})
 }
 
 // ---------- mount ----------

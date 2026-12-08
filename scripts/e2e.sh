@@ -20,7 +20,7 @@ FAIL=0
 ok()   { echo "  PASS  $1"; }
 bad()  { echo "  FAIL  $1"; FAIL=1; }
 
-cleanup() { [ -n "${SRV:-}" ] && kill $SRV 2>/dev/null; [ -n "${SRV2:-}" ] && kill $SRV2 2>/dev/null; }
+cleanup() { [ -n "${SRV:-}" ] && kill $SRV 2>/dev/null; [ -n "${SRV2:-}" ] && kill $SRV2 2>/dev/null; [ -n "${GUIP:-}" ] && kill $GUIP 2>/dev/null; }
 trap cleanup EXIT
 
 echo "== 构建 =="
@@ -183,6 +183,24 @@ code=$(curl.exe -s -o /dev/null -w "%{http_code}" -u bob:wrong "$BASE2/dav/a")
 curl.exe -s -b "$WORK/ck2" -H "Content-Type:application/json" -d '{"name":"guest"}' -X POST "$BASE2/api/users/delete" >/dev/null
 code=$(curl.exe -s -o /dev/null -w "%{http_code}" -u guest:guestpw "$BASE2/dav/a")
 [ "$code" = "401" ] && ok "删除用户后失效" || bad "删除用户=$code"
+
+echo "== gui 可视化客户端 =="
+GP=18094
+GURL="http://127.0.0.1:$GP"
+"$WORK/fc.exe" gui --server "$BASE" --token "$TOKEN" --port $GP --no-browser > "$WORK/gui.log" 2>&1 &
+GUIP=$!
+for i in $(seq 1 30); do sleep 0.3; curl.exe -s -m 2 "$GURL/api/local/sites" >/dev/null 2>&1 && break; done
+code=$(curl.exe -s -o /dev/null -w "%{http_code}" "$GURL/")
+[ "$code" = "200" ] && ok "gui 页面 200" || bad "gui 页面=$code"
+code=$(curl.exe -s -o /dev/null -w "%{http_code}" -X PROPFIND -H "Depth: 1" "$GURL/proxy/")
+[ "$code" = "207" ] && ok "代理认证注入 PROPFIND=207" || bad "代理 PROPFIND=$code"
+code=$(curl.exe -s -o /dev/null -w "%{http_code}" -T "$WORK/fa.txt" "$GURL/proxy/gui.txt")
+[ "$code" = "201" ] && ok "代理 PUT=201" || bad "代理 PUT=$code"
+curl.exe -s "$GURL/proxy/gui.txt" | grep -q "hi" && ok "代理 GET 内容一致" || bad "代理 GET"
+code=$(curl.exe -s -o /dev/null -w "%{http_code}" -X MOVE -H "Destination: $GURL/proxy/gui2.txt" -H "Overwrite: F" "$GURL/proxy/gui.txt")
+[ "$code" = "201" ] && ok "代理 MOVE(Destination 重写)=201" || bad "代理 MOVE=$code"
+code=$(curl.exe -s -o /dev/null -w "%{http_code}" "$GURL/proxy/gui.txt")
+[ "$code" = "404" ] && ok "移动后原路径 404" || bad "移动后=$code"
 
 echo
 echo "== serve.log 尾部 =="
