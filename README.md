@@ -145,8 +145,8 @@ Windows 原生映射 WebDAV 有三个已知坑，mount 前会自动检测：
 
 ```
 curl -fsSL https://raw.githubusercontent.com/samdan0809/filecenter-go/main/scripts/install-mac.sh | bash
-# GitHub 慢/不通时改用 gitee 源：
-curl -fsSL https://gitee.com/samdan/filecenter-go/raw/main/scripts/install-mac.sh | bash -s -- v0.0.2
+# GitHub 慢/不通时：从 gitee 仓库页手动下载 install-mac.sh 和对应二进制，再执行：
+FC_LOCAL=./filecenter-darwin-arm64 bash install-mac.sh
 ```
 
 手动三步等价：

@@ -3,13 +3,14 @@
 #
 # 用法：
 #   curl -fsSL https://raw.githubusercontent.com/samdan0809/filecenter-go/main/scripts/install-mac.sh | bash
-#   # GitHub 访问慢/不通时（国内）：
-#   curl -fsSL https://gitee.com/samdan/filecenter-go/raw/main/scripts/install-mac.sh | bash -s -- v0.0.2
+#   # GitHub 访问慢/不通时（国内）：浏览器从 gitee 仓库页下载本脚本和对应二进制，然后：
+#   FC_LOCAL=./filecenter-darwin-arm64 bash install-mac.sh
 #   # 或本地已下载脚本： bash install-mac.sh [版本号]   （缺省取 latest）
 #
 # 可选环境变量：
 #   PREFIX=/usr/local/bin   安装目录（默认，无写权限自动 sudo）
 #   FC_BASE=<url>           下载地址前缀（默认 GitHub Releases）
+#   FC_LOCAL=<路径>         跳过下载，直接安装本地已下载的二进制（配合 gitee 手动下载用）
 
 set -euo pipefail
 
@@ -23,7 +24,7 @@ if [ "$(uname -s)" != "Darwin" ]; then
   exit 1
 fi
 
-if [ "$VERSION" = "latest" ]; then
+if [ "$VERSION" = "latest" ] && [ -z "${FC_LOCAL:-}" ]; then
   VERSION=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
     | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4) || true
   if [ -z "${VERSION:-}" ]; then
@@ -40,11 +41,16 @@ esac
 
 FILE="filecenter-darwin-$ARCH"
 URL="$BASE/$VERSION/$FILE"
-TMP="$(mktemp)"
-trap 'rm -f "$TMP"' EXIT
-
-echo "下载 $URL"
-curl -fL --progress-bar -o "$TMP" "$URL"
+if [ -n "${FC_LOCAL:-}" ]; then
+  [ -f "$FC_LOCAL" ] || { echo "FC_LOCAL 指定的文件不存在: $FC_LOCAL" >&2; exit 1; }
+  SRC="$FC_LOCAL"
+  echo "使用本地文件 $SRC"
+else
+  SRC="$(mktemp)"
+  trap 'rm -f "$SRC"' EXIT
+  echo "下载 $URL"
+  curl -fL --progress-bar -o "$SRC" "$URL"
+fi
 
 # 安装（默认目录不可写时借 sudo）
 if [ -w "$PREFIX" ]; then
@@ -54,7 +60,7 @@ else
   RUN="sudo"
 fi
 $RUN mkdir -p "$PREFIX"
-$RUN mv "$TMP" "$PREFIX/filecenter"
+if [ -n "${FC_LOCAL:-}" ]; then $RUN cp -f "$SRC" "$PREFIX/filecenter"; else $RUN mv "$SRC" "$PREFIX/filecenter"; fi
 trap - EXIT
 $RUN chmod +x "$PREFIX/filecenter"
 # 去掉浏览器下载带来的隔离属性，避免 Gatekeeper「无法验证开发者」拦截
