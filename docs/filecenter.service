@@ -1,0 +1,48 @@
+# filecenter systemd 服务模板（Linux）
+#
+# 安装步骤：
+#   1. 放置二进制：  sudo install -m755 filecenter-linux-amd64 /usr/local/bin/filecenter
+#   2. 建运行用户：  sudo useradd -r -s /sbin/nologin filecenter
+#   3. 准备目录：    sudo mkdir -p /etc/filecenter /srv/share
+#   4. 放配置：      sudo cp config.yaml /etc/filecenter/   （root 改成 /srv/share，权限见下）
+#   5. 授权：        sudo chown -R filecenter:filecenter /etc/filecenter /srv/share
+#   6. 装服务：      sudo cp filecenter.service /etc/systemd/system/
+#   7. 启动：        sudo systemctl daemon-reload && sudo systemctl enable --now filecenter
+#   8. 查看：        systemctl status filecenter ; journalctl -u filecenter -f
+#
+# 用 root 运行则删掉 User/Group 两行；读写系统目录时把 ProtectSystem 调整为 private 或关闭。
+
+[Unit]
+Description=filecenter 局域网文件中心
+Documentation=https://github.com/samdan0809/filecenter-go
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=filecenter
+Group=filecenter
+
+WorkingDirectory=/etc/filecenter
+ExecStart=/usr/local/bin/filecenter serve -c /etc/filecenter/config.yaml
+
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGINT
+
+# 管理员口令建议用环境变量注入，避免写进 config.yaml
+# 方式 A：明文（简单）
+# Environment=FILECENTER_TOKEN=change-me
+# 方式 B：从独立文件读（权限 600，内容即 FILECENTER_TOKEN=xxx）
+EnvironmentFile=-/etc/filecenter/env
+
+# 安全加固
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/share /etc/filecenter
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

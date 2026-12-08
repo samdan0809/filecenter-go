@@ -135,6 +135,21 @@ Windows 原生映射 WebDAV 有三个已知坑，mount 前会自动检测：
 
 不带 `--fix` 时只检测并打印可复制的手工命令。挂载盘走系统 WebClient，大文件传输慢于 CLI 直传，重负载/脚本场景请优先 push/pull。
 
+> Linux / macOS 不封装系统挂载：运行 `filecenter mount` 会打印 rclone / davfs2（Linux）或访达"连接服务器"（macOS）的现成命令，照着执行即可。
+
+## Linux 部署
+
+服务端与 CLI 均为纯标准库，支持 `linux/amd64`、`linux/arm64`（NAS/树莓派）。从 [Releases](https://github.com/samdan0809/filecenter-go/releases) 下载对应二进制：
+
+```
+sudo install -m755 filecenter-linux-amd64 /usr/local/bin/filecenter
+filecenter serve -c config.yaml
+```
+
+开机自启 / 后台运行用 systemd，模板见 [docs/filecenter.service](docs/filecenter.service)，含运行用户、`EnvironmentFile` 注入 `FILECENTER_TOKEN`、安全加固（`ProtectSystem=strict` 等）。按模板顶部注释七步即可上线。
+
+注意：Linux 文件系统区分大小写，`config.yaml` 的 `root` 要写 Linux 风格路径（如 `/srv/share`），不能沿用 Windows 的 `d:/soft`。
+
 ## 测试
 
 ```
