@@ -223,7 +223,30 @@ filecenter mounts
 挂载后资源管理器直接拖拽；但大文件慢于 CLI、个别软件锁文件行为异常——重负载用 push/pull。
 详见 README「一键挂载」排障表。
 
-## 11. 组合示例
+## 11. context — 注册/注销右键菜单（Windows）
+
+```
+filecenter context add    [-s 站点|--server URL --user U --token T] [--remote /上传目录] [--system]
+filecenter context remove [--system]
+filecenter context status [--system]
+```
+
+| 参数 | 命令 | 说明 |
+|---|---|---|
+| `-s/--server/--user/--token` | add | 通用连接参数（见 §1），用于确定上传目标中心 |
+| `--remote` | add | 上传目标目录，默认 `/upload`；必须是 `/` 开头的远端路径 |
+| `--system` | 全部 | 写 HKLM（所有用户，需管理员）；默认 HKCU（当前用户） |
+
+注册后在资源管理器中右键**文件或文件夹** →「发送到filecenter服务端」，即上传到
+`<remote>/<原名称>`：文件直接落盘，文件夹递归并保留目录结构，多选逐项处理。
+
+实现细节（一般无需手工调用）：菜单项执行
+`filecenter.exe __send --alert [-s 站点 | --server ... --token ...] --remote /upload "%1"`。
+`-s` 方式只把站点名写进注册表，口令仍从 client.yaml 读取；显式 `--server` 方式会把连接参数
+一起写入注册表。发送前自动逐级创建目标目录（已存在则复用），无需事先 `mkdir -p`。
+移动 exe 后重新 `context add`。
+
+## 12. 组合示例
 
 ```bash
 # 发布流水线：构建 → 推中心 → 通知校验

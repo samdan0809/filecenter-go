@@ -73,6 +73,19 @@ echo "== 增量跳过 =="
 SKIP=$($FC push -r "$OUT/tree" /tree 2>&1 | grep -c "跳过")
 [ "$SKIP" -ge 2 ] && ok "二次 push 增量跳过($SKIP)" || bad "二次 push 未增量跳过"
 
+echo "== 右键菜单内部命令 __send（自动建父目录 + 文件 + 文件夹）=="
+# 故意不预建目标目录，验证右键发送能自动逐级创建（修复“父目录不存在”）
+SEND_TO=/upload/auto/nested
+echo "SEND-ME" > "$OUT/send.txt"
+mkdir -p "$OUT/send-dir/sub"; echo D1 > "$OUT/send-dir/one.txt"; echo D2 > "$OUT/send-dir/sub/two.txt"
+$FC __send --remote $SEND_TO "$OUT/send.txt" "$OUT/send-dir" && ok "__send 退出码=0（父目录自动创建）" || bad "__send 失败"
+[ "$($FC pull $SEND_TO/send.txt -)" = "SEND-ME" ] && ok "__send 文件原样上传" || bad "__send 文件内容不一致"
+$FC pull -r -q $SEND_TO/send-dir "$OUT/send-back" \
+  && diff -r "$OUT/send-dir" "$OUT/send-back" >/dev/null \
+  && ok "__send 文件夹递归且保留名称" || bad "__send 文件夹往返不一致"
+# 目录已存在时重复发送也必须成功（MKCOL 405 幂等）
+$FC __send --remote $SEND_TO "$OUT/send.txt" && ok "__send 重复发送幂等" || bad "__send 重复发送失败"
+
 echo "== ls / stat / mv =="
 $FC ls / | grep -q "big.bin" && ok ls || bad ls
 $FC stat /big.bin | grep -q '"size": 8388608' && ok stat || bad stat

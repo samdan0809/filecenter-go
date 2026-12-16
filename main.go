@@ -18,6 +18,7 @@ import (
 	"filecenter/internal/gui"
 	"filecenter/internal/mount"
 	"filecenter/internal/server"
+	"filecenter/internal/shellmenu"
 )
 
 const usage = `filecenter —— 局域网文件中心（WebDAV 底座，零依赖单二进制）
@@ -44,6 +45,12 @@ const usage = `filecenter —— 局域网文件中心（WebDAV 底座，零依�
 
 可视化客户端（本地代理+浏览器界面，凭据自动注入）:
   filecenter gui  [-s 站点|--server ... --user ... --token ...] [--port N] [--no-browser]
+
+右键菜单（Windows，资源管理器中“发送到filecenter服务端”）:
+  filecenter context add    [-s 站点|--server URL --user U --token T] [--remote /上传目录] [--system]
+  filecenter context remove [--system]     注销右键菜单
+  filecenter context status [--system]     查看注册状态
+  # --system = 所有用户(HKLM,需管理员)，默认仅当前用户(HKCU)
 
 连接参数（客户端命令通用）:
    client.yaml 配置多站点后直接用 -s 站点名（无需 --server/--token）:
@@ -98,6 +105,10 @@ func main() {
 		err = runUnmount(args)
 	case "mounts":
 		err = runMounts(args)
+	case "context", "contextmenu", "shellmenu":
+		err = runContext(args)
+	case shellmenu.SendVerb: // 右键菜单调用的隐藏子命令
+		err = runSend(args)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	case "version":
@@ -279,7 +290,9 @@ func runPush(args []string) error {
 	rec := fs.Bool("r", false, "递归目录")
 	force := fs.Bool("f", false, "强制覆盖（跳过增量判断）")
 	quiet := fs.Bool("q", false, "静默")
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, "用法: filecenter push [--server URL --token T] <本地|-> <远端> [-r] [-f] [-q]") }
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "用法: filecenter push [--server URL --token T] <本地|-> <远端> [-r] [-f] [-q]")
+	}
 	if err := parsePermissive(fs, args); err != nil {
 		return err
 	}
@@ -301,7 +314,9 @@ func runPull(args []string) error {
 	rec := fs.Bool("r", false, "递归目录")
 	force := fs.Bool("f", false, "强制重下")
 	quiet := fs.Bool("q", false, "静默")
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, "用法: filecenter pull [--server URL --token T] <远端> <本地|-> [-r] [-f] [-q] [-o 文件]") }
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "用法: filecenter pull [--server URL --token T] <远端> <本地|-> [-r] [-f] [-q] [-o 文件]")
+	}
 	if err := parsePermissive(fs, args); err != nil {
 		return err
 	}
@@ -364,7 +379,9 @@ func runMkdir(args []string) error {
 	fs := flag.NewFlagSet("mkdir", flag.ExitOnError)
 	cf := addClientFlags(fs)
 	p := fs.Bool("p", false, "递归创建")
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, "用法: filecenter mkdir [--server URL --token T] <远端目录> [-p]") }
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "用法: filecenter mkdir [--server URL --token T] <远端目录> [-p]")
+	}
 	if err := parsePermissive(fs, args); err != nil {
 		return err
 	}
@@ -402,7 +419,9 @@ func runMv(args []string) error {
 	fs := flag.NewFlagSet("mv", flag.ExitOnError)
 	cf := addClientFlags(fs)
 	force := fs.Bool("f", false, "覆盖已存在目标")
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, "用法: filecenter mv [--server URL --token T] <远端A> <远端B> [-f]") }
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "用法: filecenter mv [--server URL --token T] <远端A> <远端B> [-f]")
+	}
 	if err := parsePermissive(fs, args); err != nil {
 		return err
 	}
@@ -539,4 +558,149 @@ func runMounts(args []string) error {
 		fmt.Printf("%s -> %s\n", m.Drive, m.Remote)
 	}
 	return nil
+}
+
+// ---------- context（资源管理器右键菜单） ----------
+
+func runContext(args []string) error {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "用法: filecenter context add|remove|status [--system]")
+		os.Exit(1)
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "add", "install":
+		return runContextAdd(rest)
+	case "remove", "uninstall", "delete":
+		return runContextRemove(rest)
+	case "status", "show":
+		return runContextStatus(rest)
+	default:
+		return fmt.Errorf("未知 context 子命令 %q（可用 add / remove / status）", sub)
+	}
+}
+
+// chosenSite 推断最终使用的站点名：注册时保存站点名而不是口令，菜单随 client.yaml 更新。
+func chosenSite(cf clientFlags) string {
+	if *cf.site != "" {
+		return *cf.site
+	}
+	if *cf.server != "" || os.Getenv("FILECENTER_SERVER") != "" {
+		return ""
+	}
+	cc := clientConfig()
+	if cc == nil {
+		return ""
+	}
+	if cc.DefaultSite != "" {
+		if _, ok := cc.Find(cc.DefaultSite); ok {
+			return cc.DefaultSite
+		}
+	}
+	if len(cc.Sites) == 1 {
+		return cc.Sites[0].Name
+	}
+	return ""
+}
+
+func runContextAdd(args []string) error {
+	fs := flag.NewFlagSet("context add", flag.ExitOnError)
+	cf := addClientFlags(fs)
+	remote := fs.String("remote", shellmenu.DefaultRemote, "上传到中心的目标目录（远端路径，/ 开头）")
+	system := fs.Bool("system", false, "为所有用户注册（HKLM，需管理员；默认仅当前用户 HKCU）")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "用法: filecenter context add [-s 站点|--server URL --user U --token T] [--remote /上传目录] [--system]")
+	}
+	if err := parsePermissive(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		fs.Usage()
+		os.Exit(1)
+	}
+	if err := shellmenu.RemoteOK(*remote); err != nil {
+		return err
+	}
+	server, user, token, err := resolveConn(cf)
+	if err != nil {
+		return err
+	}
+	if _, err := client.ClientFrom(server, user, token); err != nil {
+		return err
+	}
+	exe, err := shellmenu.ExePath()
+	if err != nil {
+		return err
+	}
+	o := shellmenu.Options{
+		Exe: exe, Site: chosenSite(cf), Server: server, User: user, Token: token,
+		Remote: *remote, System: *system,
+	}
+	if err := shellmenu.Install(o); err != nil {
+		return err
+	}
+	scope := "当前用户"
+	if *system {
+		scope = "所有用户"
+	}
+	fmt.Printf("已注册右键菜单「%s」（%s）\n", shellmenu.MenuTitle, scope)
+	fmt.Printf("  上传目标: %s/<原文件名或文件夹名>\n", strings.TrimRight(*remote, "/"))
+	if o.Site != "" {
+		fmt.Printf("  使用站点: %s（凭据仍从 client.yaml 读取）\n", o.Site)
+	} else {
+		fmt.Printf("  使用地址: %s\n", server)
+	}
+	fmt.Printf("  菜单命令: %s\n", o.CommandLine())
+	fmt.Println("提示: 移动/删除 filecenter.exe 后需重新执行 context add；注销用 filecenter context remove")
+	return nil
+}
+
+func runContextRemove(args []string) error {
+	fs := flag.NewFlagSet("context remove", flag.ExitOnError)
+	system := fs.Bool("system", false, "注销所有用户范围（HKLM，需管理员）")
+	fs.Usage = func() { fmt.Fprintln(os.Stderr, "用法: filecenter context remove [--system]") }
+	if err := parsePermissive(fs, args); err != nil {
+		return err
+	}
+	if err := shellmenu.Uninstall(shellmenu.Options{System: *system}); err != nil {
+		return err
+	}
+	fmt.Println("已注销右键菜单「" + shellmenu.MenuTitle + "」")
+	return nil
+}
+
+func runContextStatus(args []string) error {
+	fs := flag.NewFlagSet("context status", flag.ExitOnError)
+	system := fs.Bool("system", false, "查看所有用户范围（HKLM）")
+	fs.Usage = func() { fmt.Fprintln(os.Stderr, "用法: filecenter context status [--system]") }
+	if err := parsePermissive(fs, args); err != nil {
+		return err
+	}
+	return shellmenu.Status(shellmenu.Options{System: *system})
+}
+
+// runSend 隐藏子命令：由右键菜单调用，把选中的文件/文件夹上传到中心。
+func runSend(args []string) error {
+	fs := flag.NewFlagSet(shellmenu.SendVerb, flag.ExitOnError)
+	cf := addClientFlags(fs)
+	remote := fs.String("remote", shellmenu.DefaultRemote, "上传目标目录")
+	alert := fs.Bool("alert", false, "失败时弹窗提示（右键菜单注册时自动带上）")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "用法: filecenter __send [--alert] [-s 站点|--server URL --token T] [--remote /上传目录] <本地文件...>")
+	}
+	if err := parsePermissive(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		return fmt.Errorf("没有待发送的文件或文件夹")
+	}
+	c, err := newClient(cf)
+	if err != nil {
+		return err
+	}
+	err = shellmenu.Send(c, fs.Args(), *remote)
+	if err != nil && *alert {
+		shellmenu.Alert("发送到filecenter失败", err.Error())
+	}
+	return err
 }

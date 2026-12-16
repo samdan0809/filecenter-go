@@ -137,6 +137,23 @@ Windows 原生映射 WebDAV 有三个已知坑，mount 前会自动检测：
 
 > Linux / macOS 不封装系统挂载：运行 `filecenter mount` 会打印 rclone / davfs2（Linux）或访达"连接服务器"（macOS）的现成命令，照着执行即可。
 
+## 右键菜单：发送到filecenter服务端（Windows）
+
+把同一个 exe 注册成资源管理器右键菜单，右键文件/文件夹即可上传到中心，适合给不想敲命令的同事批量装：
+
+```
+filecenter context add -s main                 # 用 client.yaml 站点（推荐：口令留在配置里）
+filecenter context add --server http://IP:6266 --token xxx --remote /upload
+filecenter context status                      # 查看已注册的菜单命令
+filecenter context remove                      # 注销
+filecenter context add --system / remove --system   # 所有用户(HKLM，需管理员)；默认仅当前用户(HKCU)
+```
+
+- 上传位置是 `<remote>/<原文件名或文件夹名>`，文件夹递归并保留结构；多选时逐项上传。
+- 目标目录自动逐级创建（已存在则复用），无需事先手工建目录。
+- 注册写入的是 `filecenter.exe` 的绝对路径；移动/删除 exe 后重新执行 `context add`。
+- 菜单项内部调用隐藏子命令 `__send`；失败时会弹窗提示（仅菜单调用带 `--alert`）。
+
 ## macOS 快速开始
 
 发布物是**单二进制**（无安装包、无需安装）：Apple Silicon（M1~M4）用 `filecenter-darwin-arm64`，Intel 用 `filecenter-darwin-amd64`。

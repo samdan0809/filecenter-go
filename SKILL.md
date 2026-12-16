@@ -47,6 +47,21 @@ filecenter rm /path -r               # 删除（-r 递归）
 
 注意：flag 可放位置参数前后，但建议统一放前面；远端路径必须 `/` 开头。
 
+## 右键菜单（Windows）：发送到filecenter服务端
+
+```bash
+filecenter context add -s main [--remote /上传目录]          # 注册（当前用户，无需管理员）
+filecenter context add --server http://IP:6266 --token T [--remote /upload] [--system]
+filecenter context remove [--system]                          # 注销
+filecenter context status [--system]                          # 查看注册状态与菜单命令
+```
+
+- 注册后，资源管理器里右键**文件或文件夹** →「发送到filecenter服务端」，即上传到 `<remote>/<原名称>`；文件夹递归上传并保留结构，支持多选（逐项上传）。
+- `-s 站点` 时菜单只保存站点名，凭据继续从 client.yaml 读取（改口令无需重注册）；否则把 `--server/--user/--token` 写进注册表。
+- `--system` 写 HKLM（所有用户，需管理员）；默认写 HKCU（当前用户）。
+- 目标目录自动逐级创建（已存在则复用），无需先手工 `mkdir -p`。
+- 菜单项调用隐藏子命令 `__send`；移动/删除 `filecenter.exe` 后需重新 `context add`；非 Windows 平台命令仅打印说明。
+
 ## 管道用法（AI 首选，避免落地临时文件）
 
 ```bash
